@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multipayer — пример: счётчик</title>
+<style>
+  body { margin:0; font-family: system-ui, sans-serif; background:#1a1330; color:#fff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center;
+         justify-content:center; gap:14px; padding:20px; }
+  h1 { color:#ffd86b; margin:0; }
+  #status { font-size:14px; color:#9be7ff; min-height:18px; }
+  .box { background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12);
+         border-radius:14px; padding:20px 28px; text-align:center; min-width:280px; }
+  #count { font-size:64px; font-weight:800; color:#ffd86b; }
+  button { background:#ff7aa8; color:#fff; border:none; padding:12px 22px; border-radius:12px;
+           font-size:16px; font-weight:700; cursor:pointer; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  input { background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.12); color:#fff;
+          padding:10px 12px; border-radius:10px; font-family:monospace; width:260px; }
+  .row { display:flex; gap:8px; }
+  .row button { flex:1; }
+  .secret { font-size:12px; color:rgba(255,255,255,.5); margin-top:8px; }
+</style>
+</head>
+<body>
+  <h1>🪨 Multipayer — пример</h1>
+  <div id="status">Заполните адрес и подключитесь.</div>
+
+  <div id="connect" class="box">
+    <input id="url" value="ws://localhost:8080">
+    <div class="row" style="margin-top:10px;">
+      <button id="bHost">Создать игру (хост)</button>
+      <button id="bGuest">Присоединиться (гость)</button>
+    </div>
+  </div>
+
+  <div id="game" class="box" style="display:none;">
+    <div>Счётчик</div>
+    <div id="count">0</div>
+    <button id="bInc">+1</button>
+    <div class="secret" id="secret"></div>
+    <div style="margin-top:14px;"><button id="bReset" style="background:rgba(255,255,255,.12);">Сброс</button></div>
+  </div>
+
+<script src="multipayer.js"></script>
+<script>
+const { Multipayer, clone, redact } = window.Multipayer;
+
+// ----- authoritative state (only meaningful on host) -----
+let state = { count: 0, hostSecret: "это видит только хост" };
+let net = null;
+
+const $ = id => document.getElementById(id);
+$("bHost").onclick   = () => start(true);
+$("bGuest").onclick  = () => start(false);
+$("bReset").onclick  = () => { if (confirm("Переподключиться?")) location.reload(); };
+
+function start(asHost) {
+  const url = $("url").value.trim();
+  if (!url) return;
+  $("connect").style.display = "none";
+  $("game").style.display = "block";
+
+  net = new Multipayer({
+    onStatus: (msg, kind) => { $("status").textContent = msg;
+      $("status").style.color = kind==='err' ? '#ff5c5c' : (kind==='wait' ? '#ffd86b' : '#9be7ff'); },
+    onReady: (slot) => {
+      // First to connect (slot 0) is the host and owns the state.
+      if (net.isHost) broadcast();
+    },
+    onState: (s) => {
+      // Guest: replace local state with the host's snapshot.
+      state = s;
+      render();
+    },
+    onAction: (action, payload) => {
+      // Host: apply the guest's action and broadcast the new state.
+      if (action === 'inc') { state.count += 1; broadcast(); }
+    },
+    onPeerLeft: () => { $("status").textContent = "Соперник ушёл."; },
+  });
+  net.connect(url);
+
+  // The +1 button:
+  //  * host  → apply locally and broadcast
+  //  * guest → send an action intent to the host
+  $("bInc").onclick = () => {
+    if (!net || !net.ready) return;
+    if (net.isHost) { state.count += 1; broadcast(); }
+    else net.sendAction('inc', {});
+  };
+  render();
+}
+
+function broadcast() {
+  // Hide host-only fields before sending to the guest.
+  const snap = clone(state);
+  redact(snap, ['hostSecret'], () => '[скрыто]');
+  net.sendState(snap);
+}
+
+function render() {
+  $("count").textContent = state.count;
+  // host sees the real secret; guest sees the redacted placeholder
+  $("secret").textContent = net && net.isHost ? ("Секрет хоста: " + state.hostSecret)
+                                              : (state.hostSecret ? ("Секрет: " + state.hostSecret) : "");
+}
+</script>
+</body>
+</html>
